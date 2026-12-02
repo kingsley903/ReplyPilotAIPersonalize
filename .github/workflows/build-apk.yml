@@ -18,8 +18,10 @@ jobs:
           java-version: '17'
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
-      - name: Install Android platform and build tools
-        run: sdkmanager "platforms;android-34" "build-tools;34.0.0"
+        with:
+          api-level: 34
+          ndk-version: r27c
+          cmdline-tools-version: latest
       - name: Build debug APK
         run: ./gradlew assembleDebug
       - name: Upload APK artifact
