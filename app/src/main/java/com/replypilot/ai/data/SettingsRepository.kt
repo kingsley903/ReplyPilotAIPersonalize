@@ -4,12 +4,12 @@ import android.content.Context
 import androidx.datastore.preferences.core.*
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.preferencesDataStore
-import com.replypilot.ai.model.SupportedPlatform
 import com.replypilot.ai.model.ContactProfile
-import org.json.JSONArray
-import org.json.JSONObject
+import com.replypilot.ai.model.SupportedPlatform
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import org.json.JSONArray
+import org.json.JSONObject
 
 private val Context.replyPilotStore by preferencesDataStore(name = "replypilot_settings")
 
@@ -29,7 +29,8 @@ data class AppSettings(
     val systemPrompt: String = "You are a helpful, natural, concise messaging assistant. Reply in the language and tone used by the sender. Do not claim to be the account owner or make commitments on their behalf. If a message requires sensitive judgment, ask the sender to wait for the account owner.",
     val replyDelayMs: Long = 2500L,
     val ignoredContactsCsv: String = "",
-    val contactProfiles: List<ContactProfile> = emptyList()
+    val contactProfiles: List<ContactProfile> = emptyList(),
+    val pendingReplies: List<PendingReply> = emptyList()
 ) {
     fun isPlatformEnabled(platform: SupportedPlatform): Boolean = when (platform) {
         SupportedPlatform.WHATSAPP -> whatsappEnabled
@@ -39,6 +40,21 @@ data class AppSettings(
         SupportedPlatform.TIKTOK -> tiktokEnabled
     }
 }
+
+data class PendingReply(
+    val id: String,
+    val packageName: String,
+    val notificationId: Int,
+    val threadKey: String,
+    val platformKey: String,
+    val senderName: String,
+    val incomingText: String,
+    val contextLabel: String,
+    val isGroup: Boolean,
+    val timestampMs: Long,
+    val attemptCount: Int = 0,
+    val lastError: String? = null
+)
 
 class SettingsRepository(private val context: Context) {
     private object Keys {
@@ -58,6 +74,7 @@ class SettingsRepository(private val context: Context) {
         val delay = longPreferencesKey("replyDelayMs")
         val ignored = stringPreferencesKey("ignoredContactsCsv")
         val contactProfiles = stringPreferencesKey("contactProfilesJson")
+        val pendingReplies = stringPreferencesKey("pendingRepliesJson")
     }
 
     val settings: Flow<AppSettings> = context.replyPilotStore.data.map { p ->
@@ -77,7 +94,8 @@ class SettingsRepository(private val context: Context) {
             systemPrompt = p[Keys.prompt] ?: AppSettings().systemPrompt,
             replyDelayMs = p[Keys.delay] ?: 2500L,
             ignoredContactsCsv = p[Keys.ignored] ?: "",
-            contactProfiles = decodeProfiles(p[Keys.contactProfiles] ?: "[]")
+            contactProfiles = decodeProfiles(p[Keys.contactProfiles] ?: "[]"),
+            pendingReplies = decodePendingReplies(p[Keys.pendingReplies] ?: "[]")
         )
     }
 
@@ -93,13 +111,14 @@ class SettingsRepository(private val context: Context) {
                 whatsappGroupChatsEnabled = prefs[Keys.groups] ?: true,
                 groupReplyMode = prefs[Keys.groupMode] ?: "ALL_MESSAGES",
                 groupTriggerKeyword = prefs[Keys.keyword] ?: "",
-                apiBaseUrl = prefs[Keys.baseUrl] ?: AppSettings().apiBaseUrl,
+                apiBaseUrl = prefs[Keys.baseUrl] ?: "https://openrouter.ai/api/v1/chat/completions",
                 apiKey = prefs[Keys.apiKey] ?: "",
-                modelName = prefs[Keys.model] ?: AppSettings().modelName,
+                modelName = prefs[Keys.model] ?: "google/gemini-2.5-flash",
                 systemPrompt = prefs[Keys.prompt] ?: AppSettings().systemPrompt,
                 replyDelayMs = prefs[Keys.delay] ?: 2500L,
                 ignoredContactsCsv = prefs[Keys.ignored] ?: "",
-                contactProfiles = decodeProfiles(prefs[Keys.contactProfiles] ?: "[]")
+                contactProfiles = decodeProfiles(prefs[Keys.contactProfiles] ?: "[]"),
+                pendingReplies = decodePendingReplies(prefs[Keys.pendingReplies] ?: "[]")
             )
             val s = transform(old)
             prefs[Keys.master] = s.masterEnabled
@@ -118,6 +137,7 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.delay] = s.replyDelayMs
             prefs[Keys.ignored] = s.ignoredContactsCsv
             prefs[Keys.contactProfiles] = encodeProfiles(s.contactProfiles)
+            prefs[Keys.pendingReplies] = encodePendingReplies(s.pendingReplies)
         }
     }
 }
@@ -149,6 +169,46 @@ private fun decodeProfiles(raw: String): List<ContactProfile> = runCatching {
             tone = item.optString("tone", "Natural"),
             instructions = instructions,
             enabled = item.optBoolean("enabled", true)
+        )
+    }
+}.getOrDefault(emptyList())
+
+private fun encodePendingReplies(replies: List<PendingReply>): String {
+    val array = JSONArray()
+    replies.forEach { r ->
+        array.put(JSONObject().put("id", r.id)
+            .put("packageName", r.packageName)
+            .put("notificationId", r.notificationId)
+            .put("threadKey", r.threadKey)
+            .put("platformKey", r.platformKey)
+            .put("senderName", r.senderName)
+            .put("incomingText", r.incomingText)
+            .put("contextLabel", r.contextLabel)
+            .put("isGroup", r.isGroup)
+            .put("timestampMs", r.timestampMs)
+            .put("attemptCount", r.attemptCount)
+            .put("lastError", r.lastError))
+    }
+    return array.toString()
+}
+
+private fun decodePendingReplies(raw: String): List<PendingReply> = runCatching {
+    val array = JSONArray(raw)
+    (0 until array.length()).mapNotNull { index ->
+        val item = array.optJSONObject(index) ?: return@mapNotNull null
+        PendingReply(
+            id = item.optString("id").ifBlank { java.util.UUID.randomUUID().toString() },
+            packageName = item.optString("packageName"),
+            notificationId = item.optInt("notificationId", 0),
+            threadKey = item.optString("threadKey"),
+            platformKey = item.optString("platformKey", "ALL"),
+            senderName = item.optString("senderName"),
+            incomingText = item.optString("incomingText"),
+            contextLabel = item.optString("contextLabel"),
+            isGroup = item.optBoolean("isGroup", false),
+            timestampMs = item.optLong("timestampMs", System.currentTimeMillis()),
+            attemptCount = item.optInt("attemptCount", 0),
+            lastError = item.optString("lastError").ifBlank { null }
         )
     }
 }.getOrDefault(emptyList())
