@@ -90,7 +90,7 @@ class MultiAppReplyListenerService : NotificationListenerService() {
         if (toRetry.isEmpty()) return
 
         for (pending in toRetry) {
-            if (!isActive) break
+            if (!scope.isActive) break
             val platform = SupportedPlatform.entries.firstOrNull { it.name == pending.platformKey }
                 ?: continue
             if (!settings.isPlatformEnabled(platform)) continue
@@ -105,20 +105,20 @@ class MultiAppReplyListenerService : NotificationListenerService() {
                 pending.contextLabel,
                 pending.incomingText,
                 pending.senderName,
-                null // contactProfile not needed for retry; instructions already applied in prompt
+                null
             )
 
-            val reply = result.getOrElse { error ->
-                ActivityFeed.add("RETRY FAILED · ${platform.displayName} · ${pending.senderName} · ${error.message}")
-                // Keep in queue with incremented attempt
-                updatePendingAfterFailure(pending, error.message ?: error.javaClass.simpleName)
+            if (result.isFailure) {
+                val error = result.exceptionOrNull()?.message ?: result.exceptionOrNull()?.javaClass.simpleName ?: "Unknown error"
+                ActivityFeed.add("RETRY FAILED · ${platform.displayName} · ${pending.senderName} · $error")
+                updatePendingAfterFailure(pending, error)
                 continue
             }
 
-            // Success: send via notification reply action if we still have it
-            // We need to re-fetch the notification to get its reply action
+            val reply = result.getOrElse { "no reply" }
             val sbn = getNotification(pending.notificationId)
-            val notification = sbn?.notification ?: run {
+            val notification = sbn?.notification
+            if (notification == null) {
                 ActivityFeed.add("RETRY OK but notification gone · ${pending.senderName}")
                 removePendingReply(pending.id)
                 continue
