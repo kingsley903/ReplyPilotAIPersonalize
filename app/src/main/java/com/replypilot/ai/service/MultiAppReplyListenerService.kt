@@ -72,7 +72,7 @@ class MultiAppReplyListenerService : NotificationListenerService() {
      * until they succeed or the user changes API settings.
      */
     private suspend fun processPendingRepliesLoop() {
-        while (isActive) {
+        while (scope.isActive) {
             try {
                 processPendingReplies()
             } catch (e: Exception) {
