@@ -112,7 +112,7 @@ class MultiAppReplyListenerService : NotificationListenerService() {
                 ActivityFeed.add("RETRY FAILED · ${platform.displayName} · ${pending.senderName} · ${error.message}")
                 // Keep in queue with incremented attempt
                 updatePendingAfterFailure(pending, error.message ?: error.javaClass.simpleName)
-                return@for
+                continue
             }
 
             // Success: send via notification reply action if we still have it
@@ -121,7 +121,7 @@ class MultiAppReplyListenerService : NotificationListenerService() {
             val notification = sbn?.notification ?: run {
                 ActivityFeed.add("RETRY OK but notification gone · ${pending.senderName}")
                 removePendingReply(pending.id)
-                return@for
+                continue
             }
             sendReplyViaNotification(notification, reply, pending.senderName, platform, pending.contextLabel)
             ActivityFeed.add("RETRY SENT · ${platform.displayName} · ${pending.senderName} → $reply")
