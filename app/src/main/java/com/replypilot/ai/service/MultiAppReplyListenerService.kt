@@ -109,7 +109,7 @@ class MultiAppReplyListenerService : NotificationListenerService() {
             )
 
             if (result.isFailure) {
-                val error = result.exceptionOrNull()?.message ?: result.exceptionOrNull()?.javaClass.simpleName ?: "Unknown error"
+                val error = result.exceptionOrNull()?.message ?: result.exceptionOrNull()?.javaClass?.simpleName ?: "Unknown error"
                 ActivityFeed.add("RETRY FAILED · ${platform.displayName} · ${pending.senderName} · $error")
                 updatePendingAfterFailure(pending, error)
                 continue
