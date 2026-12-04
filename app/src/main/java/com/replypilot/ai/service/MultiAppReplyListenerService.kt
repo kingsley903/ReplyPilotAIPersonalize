@@ -95,6 +95,14 @@ class MultiAppReplyListenerService : NotificationListenerService() {
                 ?: continue
             if (!settings.isPlatformEnabled(platform)) continue
 
+            // Drop queued replies that are self messages or ignored contacts.
+            if (isSelfMessage(pending.senderName) || isSelfMessage(pending.contextLabel) ||
+                isIgnored(pending.senderName, settings.ignoredContactsCsv)
+            ) {
+                removePendingReply(pending.id)
+                continue
+            }
+
             ActivityFeed.add("RETRY · ${platform.displayName} · ${pending.senderName} → ${pending.incomingText} (attempt ${pending.attemptCount + 1})")
 
             val result = aiClient.generateReply(
@@ -180,6 +188,22 @@ class MultiAppReplyListenerService : NotificationListenerService() {
             titleHasGroupPattern -> title.substringAfter(": ").trim()
             messagingStyleSender.isNotBlank() -> messagingStyleSender
             else -> title
+        }
+
+        // Skip the account owner's own messages. WhatsApp marks them with a "(you)" suffix
+        // in the notification title/sender (e.g. "Kingsley (you)"). The name before "(you)"
+        // is dynamic, so match on the marker itself rather than a fixed name.
+        if (isSelfMessage(title) || isSelfMessage(senderName)) {
+            ActivityFeed.add("${platform.displayName} · skipped self message · $title")
+            return
+        }
+
+        // Enforce the user's ignored contacts/groups list. Entries are matched
+        // case-insensitively against the sender/title, and also as a substring so a
+        // token like "you" matches "Kingsley (you)".
+        if (isIgnored(senderName, settings.ignoredContactsCsv) || isIgnored(title, settings.ignoredContactsCsv)) {
+            ActivityFeed.add("${platform.displayName} · skipped ignored contact · $title")
+            return
         }
 
         // WhatsApp group chat handling
@@ -316,5 +340,21 @@ class MultiAppReplyListenerService : NotificationListenerService() {
     private fun getNotification(notificationId: Int): StatusBarNotification? {
         // Best effort: active notifications may not be retrievable after process restart
         return getActiveNotifications().firstOrNull { it.id == notificationId }
+    }
+
+    /** True when a notification title/sender marks the account owner's own message. */
+    private fun isSelfMessage(value: String): Boolean {
+        val normalized = value.trim().lowercase(Locale.getDefault())
+        return normalized.contains("(you)") || normalized.contains("(me)")
+    }
+
+    /** True when [value] matches any entry in the comma-separated ignore list. */
+    private fun isIgnored(value: String, csv: String): Boolean {
+        val target = value.trim().lowercase(Locale.getDefault())
+        if (target.isBlank()) return false
+        return csv.split(',')
+            .map { it.trim().lowercase(Locale.getDefault()) }
+            .filter { it.isNotBlank() }
+            .any { token -> target == token || target.contains(token) }
     }
 }
